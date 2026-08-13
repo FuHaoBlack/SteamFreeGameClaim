@@ -252,7 +252,7 @@ function isConfirmedLimitedFreeProduct(facts, target) {
   if (!targetAppId || !productAppId || productAppId !== targetAppId || !targetUrl) {
     return false;
   }
-  if (facts.discountPercent !== 100 || facts.originalMinor <= 0 || facts.finalMinor !== 0) {
+  if (target.discountPercent !== 100 || target.originalMinor <= 0 || target.finalMinor !== 0) {
     return false;
   }
   if (facts.kind !== 'game' || facts.temporaryAccess !== false || facts.ownershipState === 'unknown') {
@@ -265,6 +265,14 @@ function isConfirmedLimitedFreeProduct(facts, target) {
     return false;
   }
   if (BLOCKED_KIND_WORDS.test(facts.title) || BLOCKED_ACCESS_WORDS.test(facts.title)) {
+    return false;
+  }
+  const hasUsableClaimButton = (facts.claimButtons || [])
+    .some((button) => ['direct', 'cart'].includes(button.kind) && !button.disabled);
+  const productShowsPaidPrice = Number.isFinite(facts.finalMinor) && facts.finalMinor > 0;
+  const productShowsFreePrice = facts.finalMinor === 0 || FREE_WORDS.test(normalizeText(facts.finalText));
+  const productShowsFreeAccess = productShowsFreePrice || (facts.finalMinor == null && hasUsableClaimButton);
+  if (productShowsPaidPrice || !productShowsFreeAccess) {
     return false;
   }
   return titlesMatch(facts.title, target.title);
@@ -558,6 +566,9 @@ function getSteamProductFacts(document, target = {}) {
     ...facts,
     claimButtons: buttons,
     purchaseText,
+    originalText,
+    finalText,
+    discountText,
   };
 }
 
