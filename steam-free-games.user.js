@@ -16,6 +16,7 @@
 'use strict';
 
 const STEAM_ORIGIN = 'https://store.steampowered.com';
+const SCRIPT_VERSION = '0.2.0';
 const STEAM_SEARCH_URL = `${STEAM_ORIGIN}/search/?category1=998&specials=1&maxprice=free&ndl=1&os=win&sort_by=Price_ASC`;
 const STEAM_SPECIALS_URL = `${STEAM_ORIGIN}/specials/?l=schinese`;
 
@@ -1280,7 +1281,7 @@ function ensureStatusPanel() {
   panel.className = 'panel';
   const title = document.createElement('div');
   title.className = 'title';
-  title.textContent = 'Steam 限免领取助手';
+  title.textContent = `Steam 限免领取助手 v${SCRIPT_VERSION}`;
   const mode = document.createElement('div');
   const current = document.createElement('div');
   const progress = document.createElement('div');
@@ -1763,6 +1764,7 @@ function initializeSteamUserscript() {
 
 const exported = {
   STEAM_ORIGIN,
+  SCRIPT_VERSION,
   STEAM_SEARCH_URL,
   STEAM_SPECIALS_URL,
   parseSteamMoney,
