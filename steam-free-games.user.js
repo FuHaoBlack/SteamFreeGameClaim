@@ -57,7 +57,7 @@ const CURRENCY_BY_CODE = new Map([
 const FREE_WORDS = /^(?:free|免费|gratuit|gratis|бесплатно|無料)$/i;
 const BLOCKED_KIND_WORDS = /(?:dlc|soundtrack|demo|试玩|原声带|bundle|捆绑包|tool|工具|software|软件|subscription|订阅)/i;
 const BUNDLE_ROW_PATTERN = /(?:bundle|捆绑包|包含\s*\d+\s*个游戏|includes?\s+\d+\s+(?:games|items)|contains?\s+\d+\s+(?:games|items))/i;
-const BLOCKED_ACCESS_WORDS = /(?:free\s*weekend|free\s*to\s*play|play\s*for\s*free|免费周末|免费试玩|试玩|仅限试玩|free trial)/i;
+const BLOCKED_ACCESS_WORDS = /(?:free\s*weekend|free\s*to\s*play|free\s*play|play\s*for\s*free|免费周末|免费试玩|免费畅玩|免费游玩|试玩|仅限试玩|free trial)/i;
 const DIRECT_CLAIM_LABEL = /(?:add\s+to\s+(?:your\s+)?(?:steam\s+)?(?:account|library)|添加(?:到|至)(?:您的)?(?:steam)?(?:账户|帐户|库)|加入(?:游戏)?库|免费领取|获取)/i;
 const CART_LABEL = /(?:add\s+to\s+cart|加入购物车|添加(?:到|至)购物车)/i;
 const LOGIN_BLOCKER = /(?:please\s+log\s+in|sign\s+in\s+to\s+continue|you\s+must\s+be\s+logged\s+in|需要登录|请先登录|登录后继续)/i;
@@ -359,7 +359,7 @@ function parseSteamSearchDocument(document, now = Date.now()) {
       final: firstText(row, ['.discount_final_price', '.search_price']),
       kind: BUNDLE_ROW_PATTERN.test(rowText) ? 'bundle' : 'game',
       freeWeekend: BLOCKED_ACCESS_WORDS.test(rowText),
-      freeToPlay: /free\s*to\s*play|免费游玩/i.test(rowText),
+      freeToPlay: /free\s*to\s*play|free\s*play|免费畅玩|免费游玩/i.test(rowText),
       demo: /\bdemo\b|试玩/i.test(rowText),
     };
   });
