@@ -185,13 +185,20 @@ function mapSteamSearchRows(rows, now = Date.now()) {
     const appid = normalizeAppId(row?.appid ?? row?.appId);
     const url = normalizeSteamProductUrl(row?.url);
     const original = parseSteamMoney(row?.original, row?.locale);
-    const final = parseSteamMoney(row?.final, row?.locale);
+    const discountPercent = parseDiscountPercent(row?.discount);
+    const final = parseSteamMoney(row?.final, row?.locale) || (
+      discountPercent === 100
+      && original?.minor > 0
+      && FREE_WORDS.test(normalizeText(row?.final))
+        ? { minor: 0, currency: original.currency }
+        : null
+    );
     const kind = normalizeText(row?.kind || 'game').toLowerCase();
     return {
       appid,
       title,
       url,
-      discountPercent: parseDiscountPercent(row?.discount),
+      discountPercent,
       originalMinor: original?.minor ?? null,
       originalCurrency: original?.currency ?? null,
       finalMinor: final?.minor ?? null,
