@@ -8,7 +8,7 @@
 
 - 交付目录：`D:\自研软件\Steam免费游戏领取-油猴脚本`。
 - 目标仓库：`https://github.com/FuHaoBlack/SteamFreeGameClaim`。
-- 交付物：一个可直接导入的 `steam-free-games.user.js`、Node 内置测试、安装说明和真实浏览器验收记录模板。
+- 交付物：一个可直接导入的 `steam-free-games.user.js`、安装说明和真实浏览器验收记录模板；验证只使用 Node 语法检查，不新增测试用例。
 - 发现源：Steam 官方商店特殊促销搜索页、Steam 官方折扣与活动页及对应 Steam 商品页；不读取 IT之家或其他第三方聚合站。
 - 支持手动检查、浏览器打开期间的周期监控、显式启动的检查并领取。
 - 不提供浏览器关闭后的 Windows 后台常驻服务，不读取或保存 Steam 密码、Cookie、令牌或支付资料。
