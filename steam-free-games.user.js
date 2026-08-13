@@ -365,6 +365,16 @@ function parseSteamSearchDocument(document, now = Date.now()) {
   return dedupeCandidates(filterLimitedFreeCandidates(mapSteamSearchRows(rows, now)));
 }
 
+function documentHasExactFreeDiscount(document) {
+  if (!document?.querySelectorAll) {
+    return false;
+  }
+  return [...document.querySelectorAll('.search_result_row')].some((row) => {
+    const discount = firstText(row, ['.discount_pct', '.search_discount_pct']);
+    return parseDiscountPercent(discount) === 100;
+  });
+}
+
 function isVisibleElement(element) {
   if (!element || element.hidden || element.disabled) {
     return false;
@@ -464,12 +474,30 @@ function collectProductClaimButtons(document, root) {
   return buttons;
 }
 
-function productPurchaseRoot(document) {
+function productPurchaseRoot(document, target = {}) {
+  const blocks = outermostElements(visibleElements(document, [
+    '.game_area_purchase_game',
+    '.game_area_purchase_game_wrapper',
+  ]));
+  const targetTitle = normalizeTitle(target.title);
+  const exactBlocks = blocks.filter((block) => {
+    const blockTitle = firstText(block, [
+      '.game_area_purchase_game_title',
+      'h1',
+      'h2',
+      'h3',
+    ]);
+    return targetTitle && titlesMatch(blockTitle, target.title) && !/bundle|捆绑包/i.test(blockTitle);
+  });
+  if (exactBlocks.length === 1) {
+    return exactBlocks[0];
+  }
+  if (blocks.length === 1) {
+    return blocks[0];
+  }
   return visibleElements(document, [
     '#game_area_purchase',
     '#game_area_purchase_game',
-    '.game_area_purchase_game',
-    '.game_area_purchase_game_wrapper',
     '#game_area_already_owned',
     '.game_area_already_owned',
   ])[0] || document?.body || null;
@@ -477,7 +505,7 @@ function productPurchaseRoot(document) {
 
 function getSteamProductFacts(document, target = {}) {
   const targetAppId = normalizeAppId(target.appid ?? target.appId);
-  const purchaseRoot = productPurchaseRoot(document);
+  const purchaseRoot = productPurchaseRoot(document, target);
   const purchaseText = elementText(purchaseRoot);
   const title = firstVisibleText(document, ['.apphub_AppName', '#appHubAppName', 'h1[itemprop="name"]']) || normalizeText(target.title);
   const originalText = firstVisibleText(purchaseRoot || document, [
@@ -685,7 +713,7 @@ async function fetchOfficialSteamPromotions(options = {}) {
     const rows = document.querySelectorAll?.('.search_result_row') || [];
     observedRows += rows.length;
     allCandidates.push(...parseSteamSearchDocument(document, now));
-    if (rows.length === 0 || rows.length < pageSize) {
+    if (rows.length === 0 || rows.length < pageSize || !documentHasExactFreeDiscount(document)) {
       break;
     }
   }
