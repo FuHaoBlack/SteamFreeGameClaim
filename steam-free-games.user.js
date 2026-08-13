@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam 限时免费游戏领取助手
 // @namespace    local.steam-free-games
-// @version      0.1.3
+// @version      0.2.0
 // @description  只从 Steam 官方商店识别原价大于零且 -100% 限时免费的游戏，并在登录态下安全领取。
 // @author       Local
 // @match        https://store.steampowered.com/*
@@ -17,6 +17,7 @@
 
 const STEAM_ORIGIN = 'https://store.steampowered.com';
 const STEAM_SEARCH_URL = `${STEAM_ORIGIN}/search/?category1=998&specials=1&maxprice=free&ndl=1&os=win&sort_by=Price_ASC`;
+const STEAM_SPECIALS_URL = `${STEAM_ORIGIN}/specials/?l=schinese`;
 
 const CURRENCY_BY_SYMBOL = new Map([
   ['A$', 'AUD'],
@@ -207,6 +208,7 @@ function mapSteamSearchRows(rows, now = Date.now()) {
       freeWeekend: Boolean(row?.freeWeekend),
       freeToPlay: Boolean(row?.freeToPlay),
       demo: Boolean(row?.demo),
+      source: normalizeText(row?.source || 'search') || 'search',
       discoveredAt: Number.isFinite(now) ? now : Date.now(),
     };
   });
@@ -349,6 +351,19 @@ function elementText(element) {
   return normalizeText(element?.textContent ?? element?.innerText ?? '');
 }
 
+function firstNonEmptyImageAlt(root) {
+  if (!root?.querySelectorAll) {
+    return '';
+  }
+  for (const image of root.querySelectorAll('img[alt]')) {
+    const alt = normalizeText(image.getAttribute('alt'));
+    if (alt) {
+      return alt;
+    }
+  }
+  return '';
+}
+
 function firstText(element, selectors) {
   for (const selector of selectors) {
     const candidate = element?.querySelector?.(selector);
@@ -358,6 +373,71 @@ function firstText(element, selectors) {
     }
   }
   return '';
+}
+
+function steamSpecialCardRoot(link) {
+  if (!link) {
+    return null;
+  }
+  const stableCard = link.closest?.([
+    '.ImpressionTrackedElement',
+    '.salepreview_app',
+    '.salepreview',
+    '.search_result_row',
+    '.tab_item',
+  ].join(','));
+  if (stableCard) {
+    return stableCard;
+  }
+  let ancestor = link.parentElement;
+  for (let depth = 0; ancestor && depth < 6; depth += 1, ancestor = ancestor.parentElement) {
+    const priceWidgets = ancestor.querySelectorAll?.('[class*="StoreSalePriceWidgetContainer"]') || [];
+    if (priceWidgets.length === 1 && elementText(ancestor).length <= 8000) {
+      return ancestor;
+    }
+  }
+  return null;
+}
+
+function leafTextValues(root) {
+  if (!root?.querySelectorAll) {
+    return [];
+  }
+  const values = [];
+  for (const element of [root, ...root.querySelectorAll('*')]) {
+    if (element.children?.length > 0) {
+      continue;
+    }
+    const text = elementText(element);
+    if (text) {
+      values.push(text);
+    }
+  }
+  return [...new Set(values)];
+}
+
+function parseSteamSpecialPriceWidget(widget) {
+  const leaves = leafTextValues(widget);
+  const widgetText = elementText(widget);
+  const discountPercent = leaves
+    .map(parseDiscountPercent)
+    .find((value) => value !== null) ?? parseDiscountPercent(widgetText);
+  const moneyValues = leaves.map((value) => parseSteamMoney(value, '')).filter(Boolean);
+  const original = moneyValues[0] || null;
+  const final = moneyValues[1] || (
+    discountPercent === 100
+    && original?.minor > 0
+    && leaves.some((value) => FREE_WORDS.test(normalizeText(value)))
+      ? { minor: 0, currency: original.currency }
+      : null
+  );
+  return {
+    discountPercent,
+    original,
+    final,
+    freeText: leaves.find((value) => FREE_WORDS.test(normalizeText(value))) || '',
+    text: widgetText,
+  };
 }
 
 function parseSteamSearchDocument(document, now = Date.now()) {
@@ -378,8 +458,51 @@ function parseSteamSearchDocument(document, now = Date.now()) {
       freeWeekend: BLOCKED_ACCESS_WORDS.test(rowText),
       freeToPlay: /free\s*to\s*play|free\s*play|免费畅玩|免费游玩|免费开玩/i.test(rowText),
       demo: /\bdemo\b|试玩/i.test(rowText),
+      source: 'search',
     };
   });
+  return dedupeCandidates(filterLimitedFreeCandidates(mapSteamSearchRows(rows, now)));
+}
+
+function parseSteamSpecialsDocument(document, now = Date.now()) {
+  if (!document?.querySelectorAll) {
+    return [];
+  }
+  const rows = [];
+  const seen = new Set();
+  for (const link of document.querySelectorAll('a[href*="/app/"]')) {
+    const url = normalizeSteamProductUrl(link.getAttribute?.('href') || link.href);
+    const appid = url?.match(/\/app\/(\d+)/)?.[1];
+    if (!appid || seen.has(appid)) {
+      continue;
+    }
+    const card = steamSpecialCardRoot(link);
+    const priceWidget = card?.querySelector?.('[class*="StoreSalePriceWidgetContainer"]');
+    if (!card || !priceWidget) {
+      continue;
+    }
+    const rowText = elementText(card);
+    const price = parseSteamSpecialPriceWidget(priceWidget);
+    const title = firstText(card, [
+      '.salepreview_name',
+      '.tab_item_name',
+      '.title',
+    ]) || firstNonEmptyImageAlt(card);
+    seen.add(appid);
+    rows.push({
+      appid,
+      title,
+      url,
+      discount: price.discountPercent === null ? '' : `-${price.discountPercent}%`,
+      original: price.original ? `${price.original.currency} ${price.original.minor / 100}` : '',
+      final: price.final ? `${price.final.currency} ${price.final.minor / 100}` : price.freeText,
+      kind: BUNDLE_ROW_PATTERN.test(rowText) ? 'bundle' : 'game',
+      freeWeekend: BLOCKED_ACCESS_WORDS.test(rowText),
+      freeToPlay: /free\s*to\s*play|free\s*play|免费畅玩|免费游玩|免费开玩/i.test(rowText),
+      demo: /\bdemo\b|试玩/i.test(rowText),
+      source: 'specials',
+    });
+  }
   return dedupeCandidates(filterLimitedFreeCandidates(mapSteamSearchRows(rows, now)));
 }
 
@@ -574,6 +697,46 @@ function getSteamProductFacts(document, target = {}) {
   };
 }
 
+function buildCurrentProductCandidate(document) {
+  const productUrl = normalizeSteamProductUrl(document?.location?.href);
+  const appid = productUrl?.match(/\/app\/(\d+)/)?.[1] || null;
+  if (!productUrl || !appid) {
+    return {
+      candidate: null,
+      reason: '当前页面不是 Steam 官方游戏商品页，请先打开 /app/<appid>/ 商品页',
+    };
+  }
+  const pageTitle = firstVisibleText(document, ['.apphub_AppName', '#appHubAppName', 'h1[itemprop="name"]']);
+  const facts = getSteamProductFacts(document, { appid, title: pageTitle });
+  const candidate = {
+    appid: facts.appId || appid,
+    title: facts.title || pageTitle,
+    url: productUrl,
+    discountPercent: facts.discountPercent,
+    originalMinor: facts.originalMinor,
+    originalCurrency: facts.originalCurrency,
+    finalMinor: facts.finalMinor,
+    finalCurrency: facts.finalCurrency,
+    kind: facts.kind,
+    freeWeekend: facts.temporaryAccess,
+    freeToPlay: BLOCKED_ACCESS_WORDS.test(facts.purchaseText),
+    demo: BLOCKED_KIND_WORDS.test(facts.purchaseText),
+    source: 'current-product',
+    discoveredAt: Date.now(),
+  };
+  const filtered = filterLimitedFreeCandidates([candidate]);
+  if (filtered.length === 1) {
+    return { candidate: filtered[0], facts, reason: '当前官方商品页符合限时零价候选条件' };
+  }
+  return {
+    candidate: null,
+    facts,
+    reason: facts.blockers?.length > 0
+      ? facts.blockers.join('；')
+      : '当前官方商品页未同时显示原价大于零、-100% 折扣和零价',
+  };
+}
+
 function dedupeCandidates(candidates) {
   const byAppId = new Map();
   for (const candidate of Array.isArray(candidates) ? candidates : []) {
@@ -704,7 +867,7 @@ function parseHtmlDocument(html) {
   return new DOMParser().parseFromString(String(html), 'text/html');
 }
 
-async function fetchOfficialSteamPromotions(options = {}) {
+async function fetchOfficialSteamSearchPromotions(options = {}) {
   const fetchImpl = getRuntimeFetch(options.fetchImpl);
   const now = Number.isFinite(options.now) ? options.now : Date.now();
   const pageSize = Number.isFinite(options.pageSize) ? Math.max(1, Math.floor(options.pageSize)) : SEARCH_PAGE_SIZE;
@@ -733,6 +896,96 @@ async function fetchOfficialSteamPromotions(options = {}) {
     candidates: dedupeCandidates(filterLimitedFreeCandidates(allCandidates)),
     observedRows,
     sourceUrl: STEAM_SEARCH_URL,
+    checkedAt: now,
+  };
+}
+
+function isSteamSpecialsPage(urlValue) {
+  try {
+    const url = new URL(String(urlValue || ''), STEAM_ORIGIN);
+    return url.origin === STEAM_ORIGIN && url.pathname === '/specials/';
+  } catch {
+    return false;
+  }
+}
+
+async function fetchOfficialSteamSpecials(options = {}) {
+  const fetchImpl = getRuntimeFetch(options.fetchImpl);
+  const now = Number.isFinite(options.now) ? options.now : Date.now();
+  const pageUrl = options.pageUrl || (typeof location !== 'undefined' ? location.href : '');
+  const liveCandidates = isSteamSpecialsPage(pageUrl)
+    ? parseSteamSpecialsDocument(options.document || (typeof document !== 'undefined' ? document : null), now)
+    : [];
+  try {
+    const response = await fetchImpl(STEAM_SPECIALS_URL, {
+      credentials: 'include',
+      headers: { Accept: 'text/html' },
+    });
+    if (!response?.ok) {
+      throw new Error(`Steam 官方折扣页请求失败（HTTP ${response?.status ?? '未知'}）`);
+    }
+    const document = parseHtmlDocument(await response.text());
+    const fetchedCandidates = parseSteamSpecialsDocument(document, now);
+    return {
+      candidates: dedupeCandidates(filterLimitedFreeCandidates([...liveCandidates, ...fetchedCandidates])),
+      observedCards: Math.max(liveCandidates.length, fetchedCandidates.length),
+      sourceUrl: STEAM_SPECIALS_URL,
+      checkedAt: now,
+    };
+  } catch (error) {
+    if (liveCandidates.length > 0) {
+      return {
+        candidates: liveCandidates,
+        observedCards: liveCandidates.length,
+        sourceUrl: STEAM_SPECIALS_URL,
+        checkedAt: now,
+        warning: error?.message || '官方折扣页响应读取失败，已使用当前页面内容',
+      };
+    }
+    throw error;
+  }
+}
+
+async function fetchOfficialSteamPromotions(options = {}) {
+  const now = Number.isFinite(options.now) ? options.now : Date.now();
+  const sourceErrors = [];
+  let searchResult = null;
+  let specialsResult = null;
+  try {
+    searchResult = await fetchOfficialSteamSearchPromotions({ ...options, now });
+  } catch (error) {
+    sourceErrors.push(error?.message || 'Steam 官方搜索页读取失败');
+  }
+  try {
+    specialsResult = await fetchOfficialSteamSpecials({
+      ...options,
+      now,
+      document: options.document || (typeof document !== 'undefined' ? document : null),
+      pageUrl: options.pageUrl || (typeof location !== 'undefined' ? location.href : ''),
+    });
+    if (specialsResult.warning) {
+      sourceErrors.push(specialsResult.warning);
+    }
+  } catch (error) {
+    sourceErrors.push(error?.message || 'Steam 官方折扣页读取失败');
+  }
+
+  const candidates = dedupeCandidates(filterLimitedFreeCandidates([
+    ...(searchResult?.candidates || []),
+    ...(specialsResult?.candidates || []),
+  ]));
+  if (!searchResult && !specialsResult) {
+    throw new Error(sourceErrors.join('；') || 'Steam 官方发现入口均不可用');
+  }
+  return {
+    candidates,
+    observedRows: searchResult?.observedRows || 0,
+    observedCards: specialsResult?.observedCards || 0,
+    sourceUrl: STEAM_SEARCH_URL,
+    sourceUrls: [STEAM_SEARCH_URL, STEAM_SPECIALS_URL].filter((url) => (
+      url === searchResult?.sourceUrl || url === specialsResult?.sourceUrl
+    )),
+    sourceErrors,
     checkedAt: now,
   };
 }
@@ -1281,6 +1534,27 @@ function processRun(runId) {
   }
 }
 
+function startCurrentProductRun(mode) {
+  const existing = loadRun();
+  if (existing && (canContinueRun(existing) || ['checkout', 'awaiting-ownership'].includes(existing.phase))) {
+    notifyUser('Steam 任务仍在运行', '请先停止当前任务，再启动新的检查。');
+    updateStatusPanel(existing);
+    return null;
+  }
+  const result = buildCurrentProductCandidate(document);
+  if (!result.candidate) {
+    updateStatusPanel(null, result.reason);
+    notifyUser('当前 Steam 商品未通过限免核验', result.reason);
+    return null;
+  }
+  const run = createRun(mode, [result.candidate]);
+  saveRun(run);
+  updateStatusPanel(run, result.reason);
+  notifyUser('当前 Steam 商品已通过初筛', result.candidate.title);
+  processRun(run.id);
+  return run;
+}
+
 async function startRun(mode) {
   const existing = loadRun();
   if (existing && (canContinueRun(existing) || ['checkout', 'awaiting-ownership'].includes(existing.phase))) {
@@ -1297,7 +1571,7 @@ async function startRun(mode) {
     phase: 'discovering',
     results: [],
     cancelled: false,
-    reason: '正在读取 Steam 官方特殊促销页',
+    reason: '正在读取 Steam 官方搜索页和折扣与活动页',
     createdAt: Date.now(),
     updatedAt: Date.now(),
     submitStartedAt: null,
@@ -1308,7 +1582,10 @@ async function startRun(mode) {
     const discovered = await fetchOfficialSteamPromotions();
     const run = { ...createRun(pending.mode, discovered.candidates), id: pending.id };
     saveRun(run);
-    updateStatusPanel(run, `Steam 官方搜索发现 ${run.queue.length} 个符合条件的项目`);
+    const sourceWarning = discovered.sourceErrors?.length > 0
+      ? `；官方入口提示：${discovered.sourceErrors.join('；')}`
+      : '';
+    updateStatusPanel(run, `Steam 官方入口发现 ${run.queue.length} 个符合条件的项目${sourceWarning}`);
     notifyUser('Steam 官方限免已更新', `发现 ${run.queue.length} 个原价大于零且 -100% 的游戏`);
     if (run.phase === 'finished') {
       finishRun(run);
@@ -1345,7 +1622,7 @@ function monitorFingerprint(candidate) {
 function loadMonitorState() {
   const state = readStoredValue(MONITOR_STORAGE_KEY, null);
   if (!state || typeof state !== 'object') {
-    return { enabled: false, intervalMs: MONITOR_INTERVAL_MS, lastPollAt: null, knownOffers: {}, lastError: '' };
+    return { enabled: false, intervalMs: MONITOR_INTERVAL_MS, lastPollAt: null, knownOffers: {}, lastError: '', lastWarning: '' };
   }
   return {
     enabled: Boolean(state.enabled),
@@ -1353,6 +1630,7 @@ function loadMonitorState() {
     lastPollAt: state.lastPollAt || null,
     knownOffers: state.knownOffers && typeof state.knownOffers === 'object' ? state.knownOffers : {},
     lastError: normalizeText(state.lastError),
+    lastWarning: normalizeText(state.lastWarning),
   };
 }
 
@@ -1381,7 +1659,13 @@ async function pollOfficialSteamPromotions() {
         delete knownOffers[fingerprint];
       }
     }
-    const next = saveMonitorState({ ...state, lastPollAt: now, knownOffers, lastError: '' });
+    const next = saveMonitorState({
+      ...state,
+      lastPollAt: now,
+      knownOffers,
+      lastError: '',
+      lastWarning: (discovered.sourceErrors || []).join('；'),
+    });
     if (newCandidates.length > 0) {
       notifyUser('发现 Steam 官方限免', newCandidates.map((item) => item.title).join('、'));
     }
@@ -1411,7 +1695,7 @@ function scheduleMonitor() {
 
 function startMonitor() {
   const state = saveMonitorState({ ...loadMonitorState(), enabled: true, lastError: '' });
-  notifyUser('Steam 官方限免监控已开启', '仅在当前 Steam 商店页面打开期间轮询官方特殊促销页。');
+  notifyUser('Steam 官方限免监控已开启', '仅在当前 Steam 商店页面打开期间轮询官方搜索页和折扣与活动页。');
   pollOfficialSteamPromotions();
   scheduleMonitor();
   return state;
@@ -1423,7 +1707,7 @@ function stopMonitor() {
     monitorTimer = null;
   }
   const state = saveMonitorState({ ...loadMonitorState(), enabled: false });
-  notifyUser('Steam 官方限免监控已停止', '不会再读取 Steam 官方搜索页。');
+  notifyUser('Steam 官方限免监控已停止', '不会再读取 Steam 官方搜索页和折扣与活动页。');
   return state;
 }
 
@@ -1433,6 +1717,8 @@ function registerSteamMenu() {
   }
   GM_registerMenuCommand('仅检查 Steam 官方限免', () => startRun('check'));
   GM_registerMenuCommand('检查并领取 Steam 官方限免', () => startRun('claim'));
+  GM_registerMenuCommand('仅检查当前 Steam 商品页', () => startCurrentProductRun('check'));
+  GM_registerMenuCommand('检查并领取当前 Steam 商品页限免', () => startCurrentProductRun('claim'));
   GM_registerMenuCommand('开始监控 Steam 官方限免', () => startMonitor());
   GM_registerMenuCommand('停止监控 Steam 官方限免', () => stopMonitor());
   GM_registerMenuCommand('查看 Steam 当前状态', () => updateStatusPanel(loadRun()));
@@ -1478,6 +1764,7 @@ function initializeSteamUserscript() {
 const exported = {
   STEAM_ORIGIN,
   STEAM_SEARCH_URL,
+  STEAM_SPECIALS_URL,
   parseSteamMoney,
   parseDiscountPercent,
   normalizeSteamProductUrl,
@@ -1487,7 +1774,9 @@ const exported = {
   isConfirmedLimitedFreeProduct,
   steamProductSignalsToFacts,
   parseSteamSearchDocument,
+  parseSteamSpecialsDocument,
   getSteamProductFacts,
+  buildCurrentProductCandidate,
   classifyClaimAction,
   collectSteamCheckoutFacts,
   evaluateSteamCheckoutFacts,
@@ -1498,7 +1787,10 @@ const exported = {
   advanceRun,
   markRunCancelled,
   buildSteamSearchPageUrl,
+  fetchOfficialSteamSearchPromotions,
+  fetchOfficialSteamSpecials,
   fetchOfficialSteamPromotions,
+  startCurrentProductRun,
   startRun,
   cancelRun,
   startMonitor,
