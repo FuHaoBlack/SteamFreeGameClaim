@@ -1669,7 +1669,8 @@ async function pollOfficialSteamPromotions() {
   try {
     const discovered = await fetchOfficialSteamPromotions();
     const now = Date.now();
-    const knownOffers = { ...state.knownOffers };
+    const latestState = loadMonitorState();
+    const knownOffers = { ...latestState.knownOffers };
     const newCandidates = [];
     for (const candidate of discovered.candidates) {
       const fingerprint = monitorFingerprint(candidate);
@@ -1685,19 +1686,22 @@ async function pollOfficialSteamPromotions() {
       }
     }
     const next = saveMonitorState({
-      ...state,
+      ...latestState,
       lastPollAt: now,
       knownOffers,
       lastError: '',
       lastWarning: (discovered.sourceErrors || []).join('；'),
     });
-    if (newCandidates.length > 0) {
+    if (newCandidates.length > 0 && next.enabled) {
       notifyUser('发现 Steam 官方限免', newCandidates.map((item) => item.title).join('、'));
     }
     return { ...discovered, newCandidates, monitor: next };
   } catch (error) {
-    const next = saveMonitorState({ ...state, lastPollAt: Date.now(), lastError: error?.message || '读取官方 Steam 搜索页失败' });
-    notifyUser('Steam 限免监控失败', next.lastError);
+    const latestState = loadMonitorState();
+    const next = saveMonitorState({ ...latestState, lastPollAt: Date.now(), lastError: error?.message || '读取官方 Steam 搜索页失败' });
+    if (next.enabled) {
+      notifyUser('Steam 限免监控失败', next.lastError);
+    }
     return { candidates: [], newCandidates: [], monitor: next, error: next.lastError };
   }
 }
