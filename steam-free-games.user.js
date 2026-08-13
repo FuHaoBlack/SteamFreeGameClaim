@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam 限时免费游戏领取助手
 // @namespace    local.steam-free-games
-// @version      0.2.0
+// @version      0.2.1
 // @description  只从 Steam 官方商店识别原价大于零且 -100% 限时免费的游戏，并在登录态下安全领取。
 // @author       Local
 // @match        https://store.steampowered.com/*
@@ -16,7 +16,7 @@
 'use strict';
 
 const STEAM_ORIGIN = 'https://store.steampowered.com';
-const SCRIPT_VERSION = '0.2.0';
+const SCRIPT_VERSION = '0.2.1';
 const STEAM_SEARCH_URL = `${STEAM_ORIGIN}/search/?category1=998&specials=1&maxprice=free&ndl=1&os=win&sort_by=Price_ASC`;
 const STEAM_SPECIALS_URL = `${STEAM_ORIGIN}/specials/?l=schinese`;
 
@@ -64,6 +64,20 @@ const DIRECT_CLAIM_LABEL = /(?:add\s+to\s+(?:your\s+)?(?:steam\s+)?(?:account|li
 const CART_LABEL = /(?:add\s+to\s+cart|加入购物车|添加(?:到|至)购物车)/i;
 const LOGIN_BLOCKER = /(?:please\s+log\s+in|sign\s+in\s+to\s+continue|you\s+must\s+be\s+logged\s+in|需要登录|请先登录|登录后继续)/i;
 const CHECKOUT_BLOCKER = /(?:not\s+available\s+in\s+your\s+region|not\s+available\s+for\s+purchase|age\s+verification|年龄验证|地区限制|无法在您所在地区购买|需要确认年龄)/i;
+const POST_CLAIM_PAGE_PATH = /^\/(?:account\/licenses|checkout|cart)(?:\/|$)/i;
+const SUCCESS_CONFIRMATION_SELECTORS = [
+  '#checkout_success',
+  '.checkout_success',
+  '#purchase_success',
+  '.purchase_success',
+  '.order_confirmation',
+  '.transaction_confirmation',
+  '[class*="checkout_success"]',
+  '[class*="purchase_success"]',
+  '[class*="order_confirmation"]',
+  '[class*="transaction_complete"]',
+  '[data-transaction-status="complete"]',
+];
 const RUN_MAX_AGE_MS = 2 * 60 * 60 * 1000;
 const MONITOR_INTERVAL_MS = 30 * 60 * 1000;
 const SEARCH_PAGE_SIZE = 50;
@@ -1242,12 +1256,22 @@ function isSteamCheckoutPage() {
   return /^\/(?:cart|checkout)(?:\/|$)/i.test(pathname);
 }
 
+function isSteamPostClaimPage() {
+  return POST_CLAIM_PAGE_PATH.test(window.location?.pathname || '');
+}
+
 function steamSuccessText() {
-  return normalizeText(document.body?.innerText || document.body?.textContent || '');
+  if (!isSteamPostClaimPage()) {
+    return '';
+  }
+  const confirmationText = visibleElements(document, SUCCESS_CONFIRMATION_SELECTORS)
+    .map(elementText)
+    .join(' ');
+  return normalizeText(confirmationText || document.body?.innerText || document.body?.textContent || '');
 }
 
 function hasSteamSuccessSignal() {
-  return /(?:transaction[^.\n]*(?:complete|successful)|purchase[^.\n]*(?:complete|successful)|added\s+to\s+(?:your\s+)?library|已成功(?:购买|添加到库)|购买成功|已添加到库)/i.test(steamSuccessText());
+  return /(?:transaction[^.\n]*(?:complete|successful)|purchase[^.\n]*(?:complete|successful)|order[^.\n]*(?:complete|successful)|successfully\s+added[^.\n]*(?:account|library)|added\s+to\s+(?:your\s+)?(?:steam\s+)?(?:account|library)|已成功(?:购买|添加到(?:库|您的?(?:账户|帐户)))|(?:购买|订单|交易)(?:已)?(?:成功|完成))/i.test(steamSuccessText());
 }
 
 let statusPanel = null;
