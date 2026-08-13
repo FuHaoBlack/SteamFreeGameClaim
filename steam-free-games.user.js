@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam 限时免费游戏领取助手
 // @namespace    local.steam-free-games
-// @version      0.2.1
+// @version      0.2.2
 // @description  只从 Steam 官方商店识别原价大于零且 -100% 限时免费的游戏，并在登录态下安全领取。
 // @author       Local
 // @match        https://store.steampowered.com/*
@@ -16,7 +16,7 @@
 'use strict';
 
 const STEAM_ORIGIN = 'https://store.steampowered.com';
-const SCRIPT_VERSION = '0.2.1';
+const SCRIPT_VERSION = '0.2.2';
 const STEAM_SEARCH_URL = `${STEAM_ORIGIN}/search/?category1=998&specials=1&maxprice=free&ndl=1&os=win&sort_by=Price_ASC`;
 const STEAM_SPECIALS_URL = `${STEAM_ORIGIN}/specials/?l=schinese`;
 
