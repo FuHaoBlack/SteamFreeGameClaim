@@ -17,7 +17,7 @@
 
 发现器请求 Steam 官方搜索页：
 
-`https://store.steampowered.com/search/?category1=998&specials=1&ndl=1&os=win&sort_by=Price_ASC`
+`https://store.steampowered.com/search/?category1=998&specials=1&maxprice=free&ndl=1&os=win&sort_by=Price_ASC`
 
 脚本从搜索结果行提取 appid、标题、商品链接、折扣文本、原价文本和现价文本，并要求以下条件同时成立：
 

@@ -4,7 +4,7 @@
 
 脚本不使用 IT之家或其他第三方聚合站。官方发现入口为：
 
-`https://store.steampowered.com/search/?category1=998&specials=1&ndl=1&os=win&sort_by=Price_ASC`
+`https://store.steampowered.com/search/?category1=998&specials=1&maxprice=free&ndl=1&os=win&sort_by=Price_ASC`
 
 ## 环境
 

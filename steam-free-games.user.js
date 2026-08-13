@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Steam 限时免费游戏领取助手
 // @namespace    local.steam-free-games
-// @version      0.1.0
+// @version      0.1.1
 // @description  只从 Steam 官方商店识别原价大于零且 -100% 限时免费的游戏，并在登录态下安全领取。
 // @author       Local
 // @match        https://store.steampowered.com/*
@@ -16,7 +16,7 @@
 'use strict';
 
 const STEAM_ORIGIN = 'https://store.steampowered.com';
-const STEAM_SEARCH_URL = `${STEAM_ORIGIN}/search/?category1=998&specials=1&ndl=1&os=win&sort_by=Price_ASC`;
+const STEAM_SEARCH_URL = `${STEAM_ORIGIN}/search/?category1=998&specials=1&maxprice=free&ndl=1&os=win&sort_by=Price_ASC`;
 
 const CURRENCY_BY_SYMBOL = new Map([
   ['A$', 'AUD'],
@@ -56,9 +56,10 @@ const CURRENCY_BY_CODE = new Map([
 
 const FREE_WORDS = /^(?:free|免费|gratuit|gratis|бесплатно|無料)$/i;
 const BLOCKED_KIND_WORDS = /(?:dlc|soundtrack|demo|试玩|原声带|bundle|捆绑包|tool|工具|software|软件|subscription|订阅)/i;
+const BUNDLE_ROW_PATTERN = /(?:bundle|捆绑包|包含\s*\d+\s*个游戏|includes?\s+\d+\s+(?:games|items)|contains?\s+\d+\s+(?:games|items))/i;
 const BLOCKED_ACCESS_WORDS = /(?:free\s*weekend|free\s*to\s*play|play\s*for\s*free|免费周末|免费试玩|试玩|仅限试玩|free trial)/i;
 const DIRECT_CLAIM_LABEL = /(?:add\s+to\s+(?:your\s+)?(?:steam\s+)?(?:account|library)|添加(?:到|至)(?:您的)?(?:steam)?(?:账户|帐户|库)|加入(?:游戏)?库|免费领取|获取)/i;
-const CART_LABEL = /(?:add\s+to\s+cart|加入购物车)/i;
+const CART_LABEL = /(?:add\s+to\s+cart|加入购物车|添加(?:到|至)购物车)/i;
 const LOGIN_BLOCKER = /(?:please\s+log\s+in|sign\s+in\s+to\s+continue|you\s+must\s+be\s+logged\s+in|需要登录|请先登录|登录后继续)/i;
 const CHECKOUT_BLOCKER = /(?:not\s+available\s+in\s+your\s+region|not\s+available\s+for\s+purchase|age\s+verification|年龄验证|地区限制|无法在您所在地区购买|需要确认年龄)/i;
 const RUN_MAX_AGE_MS = 2 * 60 * 60 * 1000;
@@ -356,23 +357,13 @@ function parseSteamSearchDocument(document, now = Date.now()) {
       discount: firstText(row, ['.discount_pct', '.search_discount_pct']),
       original: firstText(row, ['.discount_original_price']),
       final: firstText(row, ['.discount_final_price', '.search_price']),
-      kind: 'game',
+      kind: BUNDLE_ROW_PATTERN.test(rowText) ? 'bundle' : 'game',
       freeWeekend: BLOCKED_ACCESS_WORDS.test(rowText),
       freeToPlay: /free\s*to\s*play|免费游玩/i.test(rowText),
       demo: /\bdemo\b|试玩/i.test(rowText),
     };
   });
   return dedupeCandidates(filterLimitedFreeCandidates(mapSteamSearchRows(rows, now)));
-}
-
-function documentHasExactFreeDiscount(document) {
-  if (!document?.querySelectorAll) {
-    return false;
-  }
-  return [...document.querySelectorAll('.search_result_row')].some((row) => {
-    const discount = firstText(row, ['.discount_pct', '.search_discount_pct']);
-    return parseDiscountPercent(discount) === 100;
-  });
 }
 
 function isVisibleElement(element) {
@@ -713,7 +704,7 @@ async function fetchOfficialSteamPromotions(options = {}) {
     const rows = document.querySelectorAll?.('.search_result_row') || [];
     observedRows += rows.length;
     allCandidates.push(...parseSteamSearchDocument(document, now));
-    if (rows.length === 0 || rows.length < pageSize || !documentHasExactFreeDiscount(document)) {
+    if (rows.length === 0 || rows.length < pageSize) {
       break;
     }
   }
@@ -795,13 +786,13 @@ function collectSteamCheckoutFacts(document, target) {
   const roots = checkoutRoot(document);
   const root = roots.length === 1 ? roots[0] : null;
   const rootText = elementText(root);
-  const lineItems = root ? visibleElements(root, [
+  const lineItems = root ? outermostElements(visibleElements(root, [
     '.cart_item',
     '.cart_item_row',
     '.checkout_cart_item',
     '[data-subid]',
     '[class*="cart_item"]',
-  ]) : [];
+  ])) : [];
   const targetTitle = normalizeTitle(target?.title);
   const targetAppId = normalizeAppId(target?.appid ?? target?.appId);
   const lineItemMatched = lineItems.some((item) => {
